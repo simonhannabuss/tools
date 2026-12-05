@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { env } from "@/lib/env";
 import type { Issue, PlatformAdapter, PublishInput, Stats } from "./types";
 
@@ -25,6 +26,24 @@ async function graph<T>(path: string, init: { method?: "GET" | "POST"; params: R
   const json = (await res.json().catch(() => ({}))) as T & { error?: { message?: string } };
   if (!res.ok || json.error) throw new Error(`Facebook ${res.status}: ${json.error?.message ?? "request failed"}`);
   return json;
+}
+
+/** Sets your chosen image as the video's cover. Returns a note if Facebook refuses (the post itself stays up). */
+async function setThumbnail(videoId: string, input: PublishInput, token: string): Promise<string | undefined> {
+  if (!input.thumbnail) return undefined;
+  try {
+    const img = await readFile(input.thumbnail.absPath);
+    const form = new FormData();
+    form.set("source", new Blob([new Uint8Array(img)], { type: input.thumbnail.mimeType }), "cover.jpg");
+    form.set("is_preferred", "true");
+    form.set("access_token", token);
+    const res = await fetch(`${GRAPH}/${VERSION()}/${videoId}/thumbnails`, { method: "POST", body: form });
+    const json = (await res.json().catch(() => ({}))) as { error?: { message?: string } };
+    if (!res.ok || json.error) throw new Error(json.error?.message ?? `HTTP ${res.status}`);
+    return undefined;
+  } catch (err) {
+    return `Posted, but the thumbnail wasn't set (${err instanceof Error ? err.message : err}).`;
+  }
 }
 
 const isReel = (m: PublishInput["media"]) =>
@@ -102,7 +121,8 @@ export const facebook: PlatformAdapter = {
           throw new Error(`Facebook couldn't process the Reel${st.processing_phase?.errors?.[0]?.message ? `: ${st.processing_phase.errors[0].message}` : "."}`);
         if (st?.publishing_phase?.status === "complete" || st?.video_status === "ready") break;
       }
-      return { status: "published", remoteId: `video:${start.video_id}`, remoteUrl: `https://www.facebook.com/reel/${start.video_id}` };
+      const note = await setThumbnail(start.video_id, input, token);
+      return { status: "published", remoteId: `video:${start.video_id}`, remoteUrl: `https://www.facebook.com/reel/${start.video_id}`, note };
     }
 
     // Regular Page video (Facebook downloads it from our link)
@@ -116,7 +136,8 @@ export const facebook: PlatformAdapter = {
         access_token: token,
       },
     });
-    return { status: "published", remoteId: `video:${v.id}`, remoteUrl: `https://www.facebook.com/${pageId}/videos/${v.id}` };
+    const note = await setThumbnail(v.id, input, token);
+    return { status: "published", remoteId: `video:${v.id}`, remoteUrl: `https://www.facebook.com/${pageId}/videos/${v.id}`, note };
   },
 
   async fetchStats(remoteId, accessToken): Promise<Stats> {

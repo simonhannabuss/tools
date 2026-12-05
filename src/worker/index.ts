@@ -11,6 +11,7 @@ import { QUEUE, enqueueMetricCheckpoints, redis, scheduleMaintenance, type Check
 import { absolutePath, deleteMediaFile } from "@/lib/media/storage";
 import { aspectOf } from "@/lib/media/probe";
 import { createMediaLink } from "@/lib/media/signed-links";
+import { maybeScheduleMediaDeletion } from "@/lib/media/retention";
 import { accessTokenFor, accountRemoteId, adapter } from "@/platforms";
 import { NotImplementedYet } from "@/platforms/types";
 import { computeAstroFactors } from "@/astrology";
@@ -72,6 +73,10 @@ async function publish(job: Job<{ targetId: string }>) {
     }
   }
 
+  const [thumb] = post.thumbnailMediaId
+    ? await db.select().from(schema.media).where(eq(schema.media.id, post.thumbnailMediaId)).limit(1)
+    : [];
+
   const input = {
     kind: post.kind,
     title: post.title,
@@ -92,6 +97,10 @@ async function publish(job: Job<{ targetId: string }>) {
     accessToken,
     accountRemoteId: accountId,
     publicMediaUrl: () => (media ? createMediaLink(media.id) : ""),
+    thumbnail:
+      thumb && !thumb.deletedAt
+        ? { absPath: absolutePath(thumb.path), mimeType: thumb.mimeType, sizeBytes: thumb.sizeBytes, publicUrl: () => createMediaLink(thumb.id) }
+        : null,
   };
 
   const errors = a.validate(input).filter((i) => i.level === "error");
@@ -109,7 +118,7 @@ async function publish(job: Job<{ targetId: string }>) {
     if (res.status === "published") {
       await db
         .update(schema.postTargets)
-        .set({ status: "published", remoteId: res.remoteId, remoteUrl: res.remoteUrl ?? null, publishedAt: new Date() })
+        .set({ status: "published", remoteId: res.remoteId, remoteUrl: res.remoteUrl ?? null, publishedAt: new Date(), error: res.note ?? null })
         .where(eq(schema.postTargets.id, target.id));
       await enqueueMetricCheckpoints(target.id);
       log("published", a.name, res.remoteUrl ?? res.remoteId);
@@ -137,17 +146,6 @@ async function fail(targetId: string, message: string) {
   throw new UnrecoverableError(message);
 }
 
-/** Once every target is published (or handed to you), start the retention clock on the original file. */
-async function maybeScheduleMediaDeletion(postId: string) {
-  if (env.MEDIA_RETENTION_DAYS === 0) return;
-  const targets = await db.select().from(schema.postTargets).where(eq(schema.postTargets.postId, postId));
-  const done = targets.every((t) => t.status === "published" || t.status === "failed");
-  if (!done) return; // assisted uploads keep the file until you've finished them
-  const [post] = await db.select().from(schema.posts).where(eq(schema.posts.id, postId));
-  if (!post?.mediaId) return;
-  const deleteAfter = new Date(Date.now() + env.MEDIA_RETENTION_DAYS * 86_400_000);
-  await db.update(schema.media).set({ deleteAfter }).where(and(eq(schema.media.id, post.mediaId), isNull(schema.media.deleteAfter)));
-}
 
 // ---------------------------------------------------------------- metrics
 
@@ -155,13 +153,15 @@ async function snapshot(job: Job<{ targetId: string; checkpoint: Checkpoint }>) 
   const [target] = await db.select().from(schema.postTargets).where(eq(schema.postTargets.id, job.data.targetId));
   if (!target?.remoteId) return;
   const a = adapter(target.platform);
-  if (!a.fetchStats) return; // assisted platforms: public-page reader is a TODO
-  const token = await accessTokenFor(target.platform);
-  if (!token) throw new Error(`${a.name} not connected`);
+  if (!a.fetchStats) return;
+  // Assisted platforms read the public page of the link you pasted; API platforms use their key.
+  const token = a.mode === "assisted" ? "" : await accessTokenFor(target.platform);
+  if (token === null) throw new Error(`${a.name} not connected`);
   const s = await a.fetchStats(target.remoteId, token);
+  const source = a.mode === "assisted" ? "public_page" : "api";
   await db
     .insert(schema.metricSnapshots)
-    .values({ targetId: target.id, checkpoint: job.data.checkpoint, ...s })
+    .values({ targetId: target.id, checkpoint: job.data.checkpoint, source, ...s })
     .onConflictDoUpdate({
       target: [schema.metricSnapshots.targetId, schema.metricSnapshots.checkpoint],
       set: { ...s, takenAt: new Date() },

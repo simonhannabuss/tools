@@ -1,4 +1,5 @@
 import { createReadStream } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { env } from "@/lib/env";
 import type { Issue, PlatformAdapter, PublishInput, Stats, TokenSet } from "./types";
@@ -7,6 +8,7 @@ const AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 const TOKEN_URL = "https://oauth2.googleapis.com/token";
 const API = "https://www.googleapis.com/youtube/v3";
 const UPLOAD = "https://www.googleapis.com/upload/youtube/v3/videos";
+const THUMBNAILS = "https://www.googleapis.com/upload/youtube/v3/thumbnails/set";
 const SCOPES = ["https://www.googleapis.com/auth/youtube.upload", "https://www.googleapis.com/auth/youtube.readonly"];
 
 async function tokenRequest(body: Record<string, string>): Promise<TokenSet> {
@@ -119,7 +121,27 @@ export const youtube: PlatformAdapter = {
     const put = await fetch(sessionUrl, putInit);
     if (!put.ok) throw new Error(`YouTube upload failed ${put.status}: ${await put.text()}`);
     const video = (await put.json()) as { id: string };
-    return { status: "published", remoteId: video.id, remoteUrl: `https://www.youtube.com/watch?v=${video.id}` };
+
+    // 3. Custom thumbnail (needs a verified channel). A failure here doesn't undo the upload.
+    let note: string | undefined;
+    if (input.thumbnail) {
+      try {
+        if (input.thumbnail.sizeBytes > 2 * 1024 * 1024) throw new Error("image is over YouTube's 2 MB limit");
+        const img = await readFile(input.thumbnail.absPath);
+        const t = await fetch(`${THUMBNAILS}?videoId=${encodeURIComponent(video.id)}`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${input.accessToken}`, "content-type": input.thumbnail.mimeType },
+          body: new Uint8Array(img),
+        });
+        if (!t.ok) {
+          const body = await t.text();
+          throw new Error(/verif|forbidden|403/i.test(body) || t.status === 403 ? "verify your channel at youtube.com/verify" : `${t.status}: ${body.slice(0, 160)}`);
+        }
+      } catch (err) {
+        note = `Posted, but the thumbnail wasn't set (${err instanceof Error ? err.message : err}).`;
+      }
+    }
+    return { status: "published", remoteId: video.id, remoteUrl: `https://www.youtube.com/watch?v=${video.id}`, note };
   },
 
   async fetchStats(remoteId, accessToken): Promise<Stats> {

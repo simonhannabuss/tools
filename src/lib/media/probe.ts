@@ -32,6 +32,24 @@ export async function makeThumbnail(rel: string, atSec = 1): Promise<string> {
   return thumbRel;
 }
 
+/** One frame as a JPEG (in memory), for the thumbnail picker preview. */
+export async function frameJpeg(rel: string, atSec: number, maxWidth = 720): Promise<Buffer> {
+  const { stdout } = await run(
+    "ffmpeg",
+    ["-ss", String(Math.max(0, atSec)), "-i", absolutePath(rel), "-frames:v", "1", "-vf", `scale='min(${maxWidth},iw)':-2`, "-q:v", "3", "-f", "image2", "-c:v", "mjpeg", "pipe:1"],
+    { encoding: "buffer", maxBuffer: 20 * 1024 * 1024 },
+  );
+  return stdout as unknown as Buffer;
+}
+
+/** Saves one full-size frame as a JPEG next to the video (YouTube's limit is 2 MB, so quality is tuned to stay under it). */
+export async function saveFrame(rel: string, atSec: number): Promise<{ rel: string; width: number | null; height: number | null }> {
+  const out = rel.replace(path.extname(rel), `.cover-${Math.round(atSec * 1000)}.jpg`);
+  await run("ffmpeg", ["-y", "-ss", String(Math.max(0, atSec)), "-i", absolutePath(rel), "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "4", absolutePath(out)]);
+  const p = await probeVideo(out).catch(() => ({ width: null, height: null }));
+  return { rel: out, width: p.width ?? null, height: p.height ?? null };
+}
+
 export function aspectOf(width?: number | null, height?: number | null): "vertical" | "square" | "horizontal" | undefined {
   if (!width || !height) return undefined;
   const r = width / height;

@@ -30,10 +30,12 @@ export type PublishInput = {
   accountRemoteId: string | null; // your ID on the platform (e.g. LinkedIn member ID)
   /** A short-lived public URL for platforms that download the file themselves (Instagram, TikTok). */
   publicMediaUrl: () => string;
+  /** Optional cover image chosen in Compose. */
+  thumbnail: { absPath: string; mimeType: string; sizeBytes: number; publicUrl: () => string } | null;
 };
 
 export type PublishResult =
-  | { status: "published"; remoteId: string; remoteUrl?: string }
+  | { status: "published"; remoteId: string; remoteUrl?: string; note?: string }
   | { status: "needs_user"; handoffUrl: string; remoteId?: string; note?: string };
 
 export type Stats = {

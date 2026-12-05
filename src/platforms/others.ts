@@ -1,4 +1,5 @@
-import type { Issue, PlatformAdapter, PublishInput } from "./types";
+import type { Issue, PlatformAdapter, PublishInput, Stats } from "./types";
+import { bitchuteStats, rumbleStats, substackStats } from "./public-stats";
 import { NotImplementedYet } from "./types";
 
 const needVideo = (name: string, maxSec?: number) =>
@@ -29,7 +30,14 @@ export const tiktok: PlatformAdapter = {
 
 // ---------------------------------------------------------------- Assisted platforms (no posting API)
 
-function assisted(id: "rumble" | "bitchute" | "substack", name: string, handoffUrl: string, description: string, kinds: { video: boolean; text: boolean }): PlatformAdapter {
+function assisted(
+  id: "rumble" | "bitchute" | "substack",
+  name: string,
+  handoffUrl: string,
+  description: string,
+  kinds: { video: boolean; text: boolean },
+  readStats: (url: string) => Promise<Stats>,
+): PlatformAdapter {
   return {
     id,
     name,
@@ -45,9 +53,11 @@ function assisted(id: "rumble" | "bitchute" | "substack", name: string, handoffU
       // Nothing to call — the post shows in "Needs you" with the file, title and caption ready to copy.
       return { status: "needs_user", handoffUrl, note: "Prepared — finish the upload on the site." };
     },
+    // remoteId is the link you pasted with "Mark as posted"; numbers come from that public page.
+    fetchStats: (remoteId) => readStats(remoteId),
   };
 }
 
-export const rumble = assisted("rumble", "Rumble", "https://rumble.com/upload.php", "We prepare files + metadata, you confirm upload", { video: true, text: false });
-export const bitchute = assisted("bitchute", "BitChute", "https://www.bitchute.com/", "We prepare files + metadata, you confirm upload", { video: true, text: false });
-export const substack = assisted("substack", "Substack", "https://substack.com/home", "Notes & posts copied for you to publish", { video: true, text: true });
+export const rumble = assisted("rumble", "Rumble", "https://rumble.com/upload.php", "We prepare files + metadata, you confirm upload", { video: true, text: false }, rumbleStats);
+export const bitchute = assisted("bitchute", "BitChute", "https://www.bitchute.com/", "We prepare files + metadata, you confirm upload", { video: true, text: false }, bitchuteStats);
+export const substack = assisted("substack", "Substack", "https://substack.com/home", "Notes & posts copied for you to publish", { video: true, text: true }, substackStats);

@@ -133,6 +133,8 @@ export const posts = pgTable("posts", {
   body: text("body").notNull().default(""),
   tags: text("tags").array().notNull().default([]),
   mediaId: uuid("media_id").references(() => media.id, { onDelete: "set null" }),
+  /** Optional cover image (a picked frame or an uploaded JPG/PNG), stored as a media row. */
+  thumbnailMediaId: uuid("thumbnail_media_id").references(() => media.id, { onDelete: "set null" }),
   scheduledFor: timestamp("scheduled_for", { withTimezone: true }), // null = post now
   timezone: text("timezone").notNull().default("Europe/Madrid"),
   // Where it was posted from — used by the astrology lane (planetary hours etc.)

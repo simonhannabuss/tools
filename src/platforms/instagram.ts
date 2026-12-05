@@ -86,6 +86,7 @@ export const instagram: PlatformAdapter = {
         video_url: input.publicMediaUrl(),
         caption,
         share_to_feed: "true",
+        ...(input.thumbnail ? { cover_url: input.thumbnail.publicUrl() } : {}),
         access_token: input.accessToken,
       },
     });
